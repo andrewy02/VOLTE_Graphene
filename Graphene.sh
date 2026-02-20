@@ -1,11 +1,12 @@
 #!/bin/bash
 
 # ==============================================================================
-# GrapheneOS Custom Builder v44 (Strict Official Guide Edition)
+# GrapheneOS Custom Builder v46 (Hybrid Single/Dual Edition)
 #
-# 1. STRICT: 100% copy-pasted AT commands from "[Tensor] Patch_ Naver Cafe.pdf".
-# 2. FIX: Restored the exact KT SIM1 and LGU SIM1 blocks (which include DS.PSS).
-# 3. SAFETY: Key restore/backup, concurrency lock, and Updater app excluded.
+# 1. SIM_MODE="SINGLE": Injects the exact copy-pasted blocks from the Official Guide.
+# 2. SIM_MODE="DUAL": Injects separated PSS (SIM1) and DS.PSS (SIM2) logic independently.
+# 3. STANDARD: Strictly follows the 5-step Tensor Patch guide (No XML edits).
+# 4. SAFETY: Key restore/backup, concurrency lock, and Updater app excluded.
 # ==============================================================================
 
 set -e
@@ -20,9 +21,15 @@ flock -n 200 || {
 echo "🔒 Execution lock activated."
 
 # --- [User Settings] ---
-DEVICE="shiba"          # Pixel 8
-CARRIER="LGU"           # "SKT", "KT", or "LGU"
-SIM_TYPE="SIM1"         # "SIM1" (USIM) or "SIM2" (eSIM)
+DEVICE="shiba"               # Pixel 8
+
+# Set SIM_MODE to "SINGLE" (1 Carrier) or "DUAL" (2 Carriers)
+SIM_MODE="SINGLE"            
+
+# Carrier configurations (Use "SKT", "KT", or "LGU")
+CARRIER_SIM1="LGU"           # Used for both SINGLE and DUAL
+CARRIER_SIM2="SKT"           # Only used if SIM_MODE="DUAL"
+
 GOS_ROOT="$HOME/Builds/grapheneos"
 USER_NAME=$(whoami)
 GROUP_NAME=$(id -gn)
@@ -122,14 +129,15 @@ BACKUP_FILE="$BACKUP_DIR/keys_${DEVICE}_$(date +%Y%m%d_%H%M%S).tar.gz"
 tar -czf "$BACKUP_FILE" -C keys "$DEVICE"
 echo "✅ Key backup completed."
 
-# --- [Step 4: Apply Tensor Patch (Strict Official Guide)] ---
-echo ">>> [4/7] Applying Tensor Patch (Carrier: $CARRIER, SIM: $SIM_TYPE)..."
+# --- [Step 4: Apply Tensor Patch] ---
+echo ">>> [4/7] Applying Tensor Patch (Mode: $SIM_MODE)..."
 VENDOR_PATH="vendor/google_devices/$DEVICE"
 
 echo " - (1/5) Creating write_at_cmd.sh..."
 cat <<'EOF' | sudo tee "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 #!/vendor/bin/sh
 sleep 5
+# --- [Base VoLTE Config] ---
 echo -e 'AT+GOOGSETNV="UL3.Cap.Phych.supp_of_fdpch",0,"01,00,00,00"\r
 AT+GOOGSETNV="UL3.Cap.Phych.supp_of_Efdpch",0,"01,00,00,00"\r
 AT+GOOGSETNV="UL3.Cap.Phych.supp_ul_dtx",0,"00"\r
@@ -193,9 +201,11 @@ AT+GOOGSETNV="ds_NASL3.MM.gea_algorithms",1,"00"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
 
-# --- [KT Specific Base Config] ---
-if [ "$CARRIER" == "KT" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+if [ "$SIM_MODE" == "SINGLE" ]; then
+    echo " - Mode: SINGLE. Injecting exact official guide block for $CARRIER_SIM1..."
+    
+    if [ "$CARRIER_SIM1" == "KT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 echo -e 'AT+GOOGSETNV="PSS.AIMS.Video.Codec.H264.Baseline.Profile",0,"08"\r
 AT+GOOGSETNV="PSS.AIMS.Audio.Capability",0,"01"\r
 AT+GOOGSETNV="PSS.AIMS.Call.End.Condition",0,"0E"\r
@@ -203,11 +213,10 @@ AT+GOOGSETNV="!SAEL3.CATS_enabled",0,"01"\r
 AT+GOOGSETNV="NASL3.MM.Enable_Quick_Rollback_To_Lte_Pdp",0,"01"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
-fi
+    fi
 
-# --- [Exact Copy-Paste from the Official Guide based on Selection] ---
-if [ "$CARRIER" == "SKT" ] && [ "$SIM_TYPE" == "SIM1" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+    if [ "$CARRIER_SIM1" == "SKT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"64"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"FF"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",0,"62"\r
@@ -216,18 +225,8 @@ AT+GOOGSETNV="PSS.AIMS.Payload-DTMF",0,"65"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-DTMF.WB",0,"67"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
-elif [ "$CARRIER" == "SKT" ] && [ "$SIM_TYPE" == "SIM2" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
-echo -e 'AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",0,"64"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",1,"FF"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",0,"62"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",1,"FF"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"65"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"67"\r
-AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
-EOF
-elif [ "$CARRIER" == "KT" ] && [ "$SIM_TYPE" == "SIM1" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+    elif [ "$CARRIER_SIM1" == "KT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"62"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"61"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",0,"65"\r
@@ -242,18 +241,8 @@ AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"66"\r
 AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"63"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
-elif [ "$CARRIER" == "KT" ] && [ "$SIM_TYPE" == "SIM2" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
-echo -e 'AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",0,"62"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",1,"61"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",0,"65"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",1,"64"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"66"\r
-AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"63"\r
-AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
-EOF
-elif [ "$CARRIER" == "LGU" ] && [ "$SIM_TYPE" == "SIM1" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+    elif [ "$CARRIER_SIM1" == "LGU" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"64"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"FF"\r
 AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",1,"FF"\r
@@ -268,8 +257,79 @@ AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"6B"\r
 AT+GOOGSETNV="DS.PSS.AIMS.Audio.Media.RR",0,"9C,04,00,00"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
-elif [ "$CARRIER" == "LGU" ] && [ "$SIM_TYPE" == "SIM2" ]; then
-    cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+    fi
+
+elif [ "$SIM_MODE" == "DUAL" ]; then
+    echo " - Mode: DUAL. Injecting separated logic for SIM1($CARRIER_SIM1) and SIM2($CARRIER_SIM2)..."
+
+    # Inject KT Base Config if either SIM is KT
+    if [[ "$CARRIER_SIM1" == "KT" || "$CARRIER_SIM2" == "KT" ]]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="PSS.AIMS.Video.Codec.H264.Baseline.Profile",0,"08"\r
+AT+GOOGSETNV="PSS.AIMS.Audio.Capability",0,"01"\r
+AT+GOOGSETNV="PSS.AIMS.Call.End.Condition",0,"0E"\r
+AT+GOOGSETNV="!SAEL3.CATS_enabled",0,"01"\r
+AT+GOOGSETNV="NASL3.MM.Enable_Quick_Rollback_To_Lte_Pdp",0,"01"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    fi
+
+    # Inject SIM1 (USIM) PSS Block
+    if [ "$CARRIER_SIM1" == "SKT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"64"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"FF"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",0,"62"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",1,"FF"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF",0,"65"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF.WB",0,"67"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    elif [ "$CARRIER_SIM1" == "KT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"62"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"61"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",0,"65"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",1,"64"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF",0,"66"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF.WB",0,"63"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    elif [ "$CARRIER_SIM1" == "LGU" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",0,"64"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRWB",1,"FF"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-AMRNB",1,"FF"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF",0,"65"\r
+AT+GOOGSETNV="PSS.AIMS.Payload-DTMF.WB",0,"6B"\r
+AT+GOOGSETNV="PSS.AIMS.Audio.Media.RR",0,"9C,04,00,00"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    fi
+
+    # Inject SIM2 (eSIM) DS.PSS Block
+    if [ "$CARRIER_SIM2" == "SKT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",0,"64"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",1,"FF"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",0,"62"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",1,"FF"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"65"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"67"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    elif [ "$CARRIER_SIM2" == "KT" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
+echo -e 'AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",0,"62"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",1,"61"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",0,"65"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRNB",1,"64"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"66"\r
+AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"63"\r
+AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
+EOF
+    elif [ "$CARRIER_SIM2" == "LGU" ]; then
+        cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
 echo -e 'AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",0,"64"\r
 AT+GOOGSETNV="DS.PSS.AIMS.Payload-AMRWB",1,"FF"\r
 AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF",0,"65"\r
@@ -277,6 +337,7 @@ AT+GOOGSETNV="DS.PSS.AIMS.Payload-DTMF.WB",0,"6B"\r
 AT+GOOGSETNV="DS.PSS.AIMS.Audio.Media.RR",0,"9C,04,00,00"\r
 AT+CFUN=0\rAT+CFUN=1\r' > /dev/umts_router
 EOF
+    fi
 fi
 
 cat <<'EOF' | sudo tee -a "$VENDOR_PATH/write_at_cmd.sh" > /dev/null
@@ -334,7 +395,7 @@ get_prop(write_at_cmd, telephony_status_prop)
 allow write_at_cmd vendor_toolbox_exec:file { execute execute_no_trans read open };
 EOF
 
-echo "✅ All patches applied exactly as the official guide."
+echo "✅ All patches applied successfully."
 
 # --- [Step 5: Proceed with Build] ---
 echo ">>> [5/7] Starting build process..."
